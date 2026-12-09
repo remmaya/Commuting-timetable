@@ -180,6 +180,32 @@ def load_outbound(path: Path, colors: dict[str, str], name: str) -> dict:
             if late:
                 trips.append(make(j, first, bs[0] if bs else None, warn=first["overtaken_by"]))
 
+    # 途中から見る表示：新宿駅をタップしたら京王の列車ごと、調布駅から先をタップしたらバスごとに並べる
+    def partial(times, legs, warn=None, label=""):
+        t = {"times": times, "legs": legs, "train": True, "mode": label, "src": fn}
+        if warn:
+            t["warn"] = warn
+        return t
+
+    keio_view = []
+    for k in keio:
+        bs = best_buses(k) or [None]
+        for b in bs:
+            m = make({"dep": 0, "arr": 0}, k, b, warn=k["overtaken_by"])
+            times = {x: v for x, v in m["times"].items() if x not in ("s0.dep", "s2.dep", "s4.arr")}
+            keio_view.append(partial(times, m["legs"], m.get("warn"), "新宿からの列車"))
+    bus_view = []
+    for b in buses:
+        bus_view.append(partial(
+            {"s6.dep": _fm(b["dep"]), "s8.arr": _fm(b["arr"]), "s10.arr": _fm(b["school"])},
+            {"l7": {"label": b["route"], "color": colors.get(b["route"], gray),
+                    "url": find_link(links, "調布駅", b["route"])}}, label="調布からのバス"))
+    alt = {}
+    for key, view, first in (("keio", keio_view, "s4.dep"), ("bus", bus_view, "s6.dep")):
+        view.sort(key=lambda t: (_min(t["times"][first]), _min(t["times"]["s10.arr"]) if t["times"].get("s10.arr") else 9999))
+        _compute_joins(rows, view)
+        alt[key] = {"trips": view}
+
     trips.sort(key=lambda t: (_min(t["times"]["s0.dep"]), _min(t["times"]["s4.dep"]),
                               _min(t["times"]["s6.dep"]) if t["times"]["s6.dep"] else 9999))
     _compute_joins(rows, trips)
@@ -188,4 +214,5 @@ def load_outbound(path: Path, colors: dict[str, str], name: str) -> dict:
             t["joins"][key] = f"jr{t['jr']}"
     for i, t in enumerate(trips):
         t["no"] = i + 1
-    return {"name": name, "rows": rows, "trips": trips, "goals": [], "auto": True}
+    return {"name": name, "rows": rows, "trips": trips, "goals": [], "auto": True,
+            "altViews": alt, "altFor": {"s4": "keio", "s6": "bus", "s8": "bus", "s10": "bus"}}
